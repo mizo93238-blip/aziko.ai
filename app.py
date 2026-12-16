@@ -550,18 +550,19 @@ def generate_aziko_image(prompt_text):
     return buf.getvalue()
 
 # ---------------------------------------------------------
-# Helper 2: Instant PDF Document Generator
+# Helper 2: Instant PDF Document Generator (Fixed Horizontal Width)
 # ---------------------------------------------------------
 def create_aziko_pdf(topic_prompt):
     sys_prompt = (
         f"Write a well-structured, informative document about the user's request. "
-        f"Use clear headings and bullet points. Do not use markdown asterisks (**) or hashtags (#). "
+        f"Use clear headings and bullet points. Do not use emojis, markdown asterisks (**), or hashtags (#). "
         f"Write strictly in {st.session_state.lang} (unless the user explicitly requested another language)."
     )
     res = call_gemini_resilient(f"{sys_prompt}\n\nRequest: {topic_prompt}")
     content_text = res.text.strip()
 
     pdf = FPDF()
+    pdf.set_margins(15, 15, 15)
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=15)
 
@@ -579,14 +580,19 @@ def create_aziko_pdf(topic_prompt):
         pdf.set_font("Helvetica", size=12)
 
     def format_bidi(text_line):
-        if any("\u0600" <= c <= "\u06FF" or "\u0590" <= c <= "\u05FF" for c in text_line):
-            reshaped = arabic_reshaper.reshape(text_line)
+        # Strip non-BMP characters (emojis) that cause glyph width errors in FPDF
+        safe_line = "".join(c for c in text_line if ord(c) <= 0xFFFF)
+        if not font_loaded:
+            safe_line = safe_line.encode("latin-1", "ignore").decode("latin-1")
+        if any("\u0600" <= c <= "\u06FF" or "\u0590" <= c <= "\u05FF" for c in safe_line):
+            reshaped = arabic_reshaper.reshape(safe_line)
             return get_display(reshaped), "R"
-        return text_line, "L"
+        return safe_line, "L"
 
+    pdf.set_x(pdf.l_margin)
     header_txt, _ = format_bidi("Aziko AI - Document Generator")
     pdf.set_text_color(66, 133, 244)
-    pdf.cell(0, 10, header_txt, ln=True, align="C")
+    pdf.cell(pdf.epw, 10, header_txt, new_x="LMARGIN", new_y="NEXT", align="C")
     pdf.ln(5)
     pdf.set_text_color(30, 30, 30)
 
@@ -596,7 +602,9 @@ def create_aziko_pdf(topic_prompt):
             pdf.ln(4)
             continue
         formatted_line, align_dir = format_bidi(clean_line)
-        pdf.multi_cell(0, 8, formatted_line, align=align_dir)
+        if formatted_line.strip():
+            pdf.set_x(pdf.l_margin)
+            pdf.multi_cell(pdf.epw, 8, formatted_line, align=align_dir, wrapmode="CHAR")
 
     return bytes(pdf.output()), content_text
 
