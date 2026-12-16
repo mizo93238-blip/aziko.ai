@@ -7,6 +7,7 @@ import os
 import uuid
 import random
 import json
+import time
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont
 from fpdf import FPDF
@@ -16,8 +17,8 @@ from bidi.algorithm import get_display
 # Load environment variables from .env (for local development)
 load_dotenv()
 
-# Model Configuration
-GEMINI_MODEL = "gemini-3.5-flash-lite"
+# Model Configuration (Primary + Fallbacks for 503 high-demand spikes)
+GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
 
 # 1. Page Configuration
 st.set_page_config(
@@ -188,7 +189,7 @@ if "sug_seed" not in st.session_state:
 if "custom_lang_cache" not in st.session_state:
     st.session_state.custom_lang_cache = {}
 
-# 5. Safe Secret Retrieval
+# 5. Safe Secret Retrieval & Resilient Gemini Call
 def get_secret(key_name):
     val = os.environ.get(key_name)
     if val:
@@ -202,6 +203,24 @@ GEMINI_KEY = get_secret("GEMINI_API_KEY")
 POLLINATIONS_KEY = get_secret("POLLINATIONS_API_KEY")
 
 client = genai.Client(api_key=GEMINI_KEY) if GEMINI_KEY else None
+
+def call_gemini_resilient(prompt_contents):
+    last_err = None
+    for model_name in GEMINI_MODELS:
+        for attempt in range(2):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=prompt_contents
+                )
+            except Exception as e:
+                last_err = e
+                err_str = str(e)
+                if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str:
+                    time.sleep(1.2)
+                    continue
+                break
+    raise last_err
 
 # Dynamic UI Translator for any of the 115+ Languages
 def get_ui_pack(target_lang):
@@ -239,7 +258,7 @@ def get_ui_pack(target_lang):
             "s4": "📄 Create a PDF study guide on the solar system and its planets"
         }}
         """
-        res = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
+        res = call_gemini_resilient(prompt)
         raw = res.text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(raw)
         pack = {
@@ -441,14 +460,16 @@ if st.session_state.live_mode:
 # Helper 1: Image Generation with "Aziko AI" Watermark
 # ---------------------------------------------------------
 def generate_aziko_image(prompt_text):
+    eng_prompt = prompt_text
     if client:
-        trans = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=f"Translate this image prompt to detailed English prompt only (no extra text): {prompt_text}"
-        )
-        eng_prompt = trans.text.strip()
-    else:
-        eng_prompt = prompt_text
+        try:
+            trans = call_gemini_resilient(
+                f"Translate this image prompt to detailed English prompt only (no extra text): {prompt_text}"
+            )
+            eng_prompt = trans.text.strip()
+        except Exception:
+            # Fallback to original prompt if Gemini has a temporary 503 spike
+            eng_prompt = prompt_text
 
     encoded = urllib.parse.quote(eng_prompt)
     url = f"[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/){encoded}?width=1024&height=1024&nologo=true&seed=42"
@@ -497,10 +518,7 @@ def create_aziko_pdf(topic_prompt):
         f"Use clear headings and bullet points. Do not use markdown asterisks (**) or hashtags (#). "
         f"Write strictly in {st.session_state.lang} (unless the user explicitly requested another language)."
     )
-    res = client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=f"{sys_prompt}\n\nRequest: {topic_prompt}"
-    )
+    res = call_gemini_resilient(f"{sys_prompt}\n\nRequest: {topic_prompt}")
     content_text = res.text.strip()
 
     pdf = FPDF()
@@ -592,10 +610,7 @@ def process_user_prompt(prompt_text, override_mode_idx=None):
                 + ("Keep your response concise and conversational." if st.session_state.live_mode else "")
             )
             full_prompt = f"{sys_instruction}\n\n{prompt_text}".strip()
-            response = client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=full_prompt
-            )
+            response = call_gemini_resilient(full_prompt)
             messages.append({
                 "role": "assistant",
                 "type": "text",
