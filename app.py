@@ -16,6 +16,9 @@ from bidi.algorithm import get_display
 # Load environment variables from .env (for local development)
 load_dotenv()
 
+# Model Configuration
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+
 # 1. Page Configuration
 st.set_page_config(
     page_title="Aziko AI",
@@ -236,7 +239,7 @@ def get_ui_pack(target_lang):
             "s4": "📄 Create a PDF study guide on the solar system and its planets"
         }}
         """
-        res = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+        res = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
         raw = res.text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(raw)
         pack = {
@@ -440,7 +443,7 @@ if st.session_state.live_mode:
 def generate_aziko_image(prompt_text):
     if client:
         trans = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model=GEMINI_MODEL,
             contents=f"Translate this image prompt to detailed English prompt only (no extra text): {prompt_text}"
         )
         eng_prompt = trans.text.strip()
@@ -495,7 +498,7 @@ def create_aziko_pdf(topic_prompt):
         f"Write strictly in {st.session_state.lang} (unless the user explicitly requested another language)."
     )
     res = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model=GEMINI_MODEL,
         contents=f"{sys_prompt}\n\nRequest: {topic_prompt}"
     )
     content_text = res.text.strip()
@@ -590,7 +593,7 @@ def process_user_prompt(prompt_text, override_mode_idx=None):
             )
             full_prompt = f"{sys_instruction}\n\n{prompt_text}".strip()
             response = client.models.generate_content(
-                model="gemini-2.5-flash",
+                model=GEMINI_MODEL,
                 contents=full_prompt
             )
             messages.append({
