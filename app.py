@@ -193,9 +193,9 @@ if "custom_lang_cache" not in st.session_state:
 def get_secret(key_name):
     val = os.environ.get(key_name)
     if val:
-        return val
+        return val.strip()
     try:
-        return st.secrets[key_name]
+        return str(st.secrets[key_name]).strip()
     except Exception:
         return ""
 
@@ -457,31 +457,68 @@ if st.session_state.live_mode:
     st.info(ui["live_info"])
 
 # ---------------------------------------------------------
-# Helper 1: Image Generation with "Aziko AI" Watermark
+# Helper 1: Multi-Endpoint Image Generation + "Aziko AI" Watermark
 # ---------------------------------------------------------
 def generate_aziko_image(prompt_text):
-    eng_prompt = prompt_text.strip(" '\"\n\r")
+    raw_clean = prompt_text.strip(" '\"\n\r")
+    eng_prompt = raw_clean
+
     if client:
         try:
             trans = call_gemini_resilient(
-                f"Translate this image prompt to detailed English prompt only. Do not wrap in quotes: {prompt_text}"
+                f"Translate this image prompt to concise English (max 25 words, no quotes): {raw_clean}"
             )
             cleaned = trans.text.strip(" '\"\n\r")
             if cleaned:
                 eng_prompt = cleaned
         except Exception:
-            eng_prompt = prompt_text.strip(" '\"\n\r")
+            eng_prompt = raw_clean
 
-    # Keep prompt concise and clean so URL never breaks
-    eng_prompt = eng_prompt[:450]
-    encoded = urllib.parse.quote(eng_prompt)
-    url = f"[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/){encoded}?width=1024&height=1024&nologo=true&seed=42".strip()
-    headers = {"Authorization": f"Bearer {POLLINATIONS_KEY}".strip()} if POLLINATIONS_KEY else {}
+    eng_prompt = eng_prompt[:250]
+    encoded_eng = urllib.parse.quote(eng_prompt)
+    encoded_raw = urllib.parse.quote(raw_clean[:200])
+    seed_val = random.randint(1, 99999)
 
-    resp = requests.get(url, headers=headers, timeout=45)
-    resp.raise_for_status()
+    base_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+    }
 
-    img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
+    proto = "https://"
+    attempts = []
+    # 1. Official 2026 Pollinations gateway (if API key is configured)
+    if POLLINATIONS_KEY:
+        auth_headers = {**base_headers, "Authorization": f"Bearer {POLLINATIONS_KEY}"}
+        attempts.append((
+            f"{proto}gen.pollinations.ai/image/{encoded_eng}?model=flux&width=1024&height=1024&seed={seed_val}",
+            auth_headers
+        ))
+    # 2. Public endpoint with translated prompt
+    attempts.append((
+        f"{proto}image.pollinations.ai/prompt/{encoded_eng}?width=1024&height=1024&nologo=true&seed={seed_val}",
+        base_headers
+    ))
+    # 3. Fallback with original short prompt
+    attempts.append((
+        f"{proto}image.pollinations.ai/prompt/{encoded_raw}?width=768&height=768&nologo=true",
+        base_headers
+    ))
+
+    img = None
+    last_err = None
+    for url, req_headers in attempts:
+        try:
+            resp = requests.get(url, headers=req_headers, timeout=45)
+            resp.raise_for_status()
+            img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
+            break
+        except Exception as e:
+            last_err = e
+            time.sleep(1)
+
+    if img is None:
+        raise Exception(f"Image service temporarily busy. Details: {last_err}")
+
+    # Apply "Aziko AI" Watermark
     overlay = Image.new("RGBA", img.size, (255, 255, 255, 0))
     draw = ImageDraw.Draw(overlay)
 
@@ -574,7 +611,7 @@ def process_user_prompt(prompt_text, override_mode_idx=None):
 
     messages.append({"role": "user", "type": "text", "content": prompt_text})
 
-    if not client:
+    if not client and active_mode != 1:
         messages.append({
             "role": "assistant",
             "type": "text",
