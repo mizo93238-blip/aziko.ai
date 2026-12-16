@@ -1,7 +1,8 @@
 streamlit
+google-genai
 requests
+pillow
+fpdf2
+arabic-reshaper
+python-bidi
 python-dotenv
-Pillow
-gTTS
-moviepy
-urllib3
