@@ -460,20 +460,23 @@ if st.session_state.live_mode:
 # Helper 1: Image Generation with "Aziko AI" Watermark
 # ---------------------------------------------------------
 def generate_aziko_image(prompt_text):
-    eng_prompt = prompt_text
+    eng_prompt = prompt_text.strip(" '\"\n\r")
     if client:
         try:
             trans = call_gemini_resilient(
-                f"Translate this image prompt to detailed English prompt only (no extra text): {prompt_text}"
+                f"Translate this image prompt to detailed English prompt only. Do not wrap in quotes: {prompt_text}"
             )
-            eng_prompt = trans.text.strip()
+            cleaned = trans.text.strip(" '\"\n\r")
+            if cleaned:
+                eng_prompt = cleaned
         except Exception:
-            # Fallback to original prompt if Gemini has a temporary 503 spike
-            eng_prompt = prompt_text
+            eng_prompt = prompt_text.strip(" '\"\n\r")
 
+    # Keep prompt concise and clean so URL never breaks
+    eng_prompt = eng_prompt[:450]
     encoded = urllib.parse.quote(eng_prompt)
-    url = f"[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/){encoded}?width=1024&height=1024&nologo=true&seed=42"
-    headers = {"Authorization": f"Bearer {POLLINATIONS_KEY}"} if POLLINATIONS_KEY else {}
+    url = f"[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/){encoded}?width=1024&height=1024&nologo=true&seed=42".strip()
+    headers = {"Authorization": f"Bearer {POLLINATIONS_KEY}".strip()} if POLLINATIONS_KEY else {}
 
     resp = requests.get(url, headers=headers, timeout=45)
     resp.raise_for_status()
