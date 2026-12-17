@@ -32,7 +32,7 @@ st.set_page_config(
     page_title="Aziko AI",
     page_icon="🤖",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="collapsed"
 )
 
 # 2. 115+ Supported Languages List
@@ -300,7 +300,7 @@ ui = get_ui_pack(st.session_state.lang)
 current_chat = st.session_state.chats[st.session_state.current_chat_id]
 messages = current_chat["messages"]
 
-# 6. Custom CSS Matching the Exact Screenshot Design (Anti-Slider / Full-Width Mobile)
+# 6. Custom CSS (Mobile-First, Zero Horizontal Slider)
 is_dark = st.session_state.theme == "Dark"
 bg_color = "#0E1117" if is_dark else "#FFFFFF"
 sidebar_bg = "#161B22" if is_dark else "#F8FAFC"
@@ -312,37 +312,54 @@ btn_hover = "#273549" if is_dark else "#F1F5F9"
 
 st.markdown(f"""
 <style>
-    html, body, .stApp, [data-testid="stAppViewContainer"], .main {{
+    *, *::before, *::after {{
+        box-sizing: border-box;
+    }}
+    html, body, .stApp, [data-testid="stAppViewContainer"], section.main {{
         background-color: {bg_color};
         color: {text_color};
+        width: 100% !important;
         max-width: 100vw !important;
         overflow-x: hidden !important;
     }}
     [data-testid="stSidebar"] {{
         background-color: {sidebar_bg};
         border-right: 1px solid {btn_border};
+        max-width: 85vw !important;
     }}
-    .block-container {{
-        padding-top: 3.5rem !important;
-        padding-bottom: 2rem !important;
+    [data-testid="stAppViewBlockContainer"], .block-container {{
+        padding-top: 2.5rem !important;
+        padding-bottom: 5rem !important;
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+        width: 100% !important;
         max-width: 100% !important;
         overflow-x: hidden !important;
     }}
     @media (min-width: 901px) {{
-        .block-container {{
+        [data-testid="stAppViewBlockContainer"], .block-container {{
             max-width: 900px !important;
+            padding-left: 2rem !important;
+            padding-right: 2rem !important;
         }}
     }}
-    /* Prevent long words, links, or code blocks from creating horizontal sliders */
-    .stMarkdown, .stMarkdown p, .stMarkdown pre, .stMarkdown code, [data-testid="stChatMessage"] {{
+    [data-testid="stHorizontalBlock"] {{
+        flex-wrap: wrap !important;
+        gap: 0.5rem !important;
+    }}
+    [data-testid="stHorizontalBlock"] > div {{
+        min-width: 0 !important;
+        flex: 1 1 100% !important;
+    }}
+    .stMarkdown, .stMarkdown p, .stMarkdown pre, .stMarkdown code, [data-testid="stChatMessage"], .stAlert {{
         max-width: 100% !important;
+        min-width: 0 !important;
         overflow-wrap: anywhere !important;
         word-break: break-word !important;
     }}
     .stMarkdown pre {{
         white-space: pre-wrap !important;
     }}
-    /* Blue New Chat Button in Sidebar */
     [data-testid="stSidebar"] div.stButton:first-of-type > button {{
         background-color: #1A73E8 !important;
         color: white !important;
@@ -354,7 +371,14 @@ st.markdown(f"""
     [data-testid="stSidebar"] div.stButton:first-of-type > button:hover {{
         background-color: #1557B0 !important;
     }}
-    /* Top Header Bar */
+    .aziko-header {{
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        padding-top: 4px;
+    }}
     .top-brand {{
         font-size: 1.15rem;
         font-weight: 700;
@@ -362,20 +386,20 @@ st.markdown(f"""
         display: flex;
         align-items: center;
         gap: 8px;
-        padding-top: 6px;
+        white-space: nowrap;
     }}
-    /* Center Welcome Hero */
     .hero-container {{
         text-align: center;
-        margin-top: 3rem;
-        margin-bottom: 1.8rem;
+        margin-top: 2rem;
+        margin-bottom: 1.5rem;
+        padding: 0 0.5rem;
     }}
     .hero-icon {{
-        font-size: 2.3rem;
-        margin-bottom: 0.5rem;
+        font-size: 2.2rem;
+        margin-bottom: 0.4rem;
     }}
     .hero-title {{
-        font-size: 2.6rem;
+        font-size: 2.4rem;
         font-weight: 700;
         background: linear-gradient(90deg, #4285F4, #9B72CB, #D96570);
         -webkit-background-clip: text;
@@ -388,7 +412,11 @@ st.markdown(f"""
         color: {subtext_color};
         margin-top: 0.6rem;
     }}
-    /* Suggestion Prompt Pills */
+    .suggestion-wrapper {{
+        width: 100%;
+        max-width: 680px;
+        margin: 0 auto;
+    }}
     .suggestion-wrapper div.stButton > button {{
         background-color: {btn_bg} !important;
         color: {text_color} !important;
@@ -399,6 +427,7 @@ st.markdown(f"""
         font-weight: 400 !important;
         white-space: normal !important;
         height: auto !important;
+        text-align: start !important;
         box-shadow: 0 1px 2px rgba(0,0,0,0.03);
         transition: all 0.15s ease;
     }}
@@ -415,8 +444,8 @@ st.markdown(f"""
         border-top: 1px solid {btn_border};
     }}
     @media (max-width: 640px) {{
-        .hero-title {{ font-size: 1.9rem; }}
-        .hero-container {{ margin-top: 1.5rem; }}
+        .hero-title {{ font-size: 1.8rem; }}
+        .hero-container {{ margin-top: 1rem; }}
     }}
 </style>
 """, unsafe_allow_html=True)
@@ -476,14 +505,11 @@ with st.sidebar:
             st.rerun()
 
 # ---------------------------------------------------------
-# 8. Top Header Row (Aziko AI on Left, Live on Right)
+# 8. Top Header Row (Responsive Flexbox - No Column Slider)
 # ---------------------------------------------------------
-col_left, col_right = st.columns([6, 1.3])
-with col_left:
-    st.markdown('<div class="top-brand">🤖 Aziko AI</div>', unsafe_allow_html=True)
-with col_right:
-    if st.button(ui["live_btn"], use_container_width=True):
-        st.session_state.live_mode = not st.session_state.live_mode
+st.markdown('<div class="aziko-header"><div class="top-brand">🤖 Aziko AI</div></div>', unsafe_allow_html=True)
+if st.button(ui["live_btn"], key="live_toggle_btn"):
+    st.session_state.live_mode = not st.session_state.live_mode
 
 st.markdown("<hr style='margin-top:0.5rem; margin-bottom:1rem; opacity:0.15;'>", unsafe_allow_html=True)
 
@@ -718,21 +744,18 @@ if len(messages) == 0:
     </div>
     """, unsafe_allow_html=True)
 
-    # Centered 4 Dynamic Suggestion Pills
     rng = random.Random(st.session_state.sug_seed)
     pool = ui["suggestions"]
     chosen_suggestions = rng.sample(pool, min(4, len(pool)))
 
-    _, center_col, _ = st.columns([1, 2.4, 1])
-    with center_col:
-        st.markdown('<div class="suggestion-wrapper">', unsafe_allow_html=True)
-        for idx, (label, target_mode_idx) in enumerate(chosen_suggestions):
-            if st.button(label, key=f"sug_{idx}", use_container_width=True):
-                clean_prompt = label.split(" ", 1)[1]
-                with st.spinner("Working on it..."):
-                    process_user_prompt(clean_prompt, override_mode_idx=target_mode_idx)
-                st.rerun()
-        st.markdown('</div>', unsafe_allow_html=True)
+    st.markdown('<div class="suggestion-wrapper">', unsafe_allow_html=True)
+    for idx, (label, target_mode_idx) in enumerate(chosen_suggestions):
+        if st.button(label, key=f"sug_{idx}", use_container_width=True):
+            clean_prompt = label.split(" ", 1)[1]
+            with st.spinner("Working on it..."):
+                process_user_prompt(clean_prompt, override_mode_idx=target_mode_idx)
+            st.rerun()
+    st.markdown('</div>', unsafe_allow_html=True)
 
 else:
     for idx, msg in enumerate(messages):
