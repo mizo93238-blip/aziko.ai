@@ -300,7 +300,7 @@ ui = get_ui_pack(st.session_state.lang)
 current_chat = st.session_state.chats[st.session_state.current_chat_id]
 messages = current_chat["messages"]
 
-# 6. Custom CSS (Mobile-First, Zero Horizontal Slider)
+# 6. Custom CSS (Mobile-First, Clip Overflow, Clean Bottom Bar)
 is_dark = st.session_state.theme == "Dark"
 bg_color = "#0E1117" if is_dark else "#FFFFFF"
 sidebar_bg = "#161B22" if is_dark else "#F8FAFC"
@@ -315,12 +315,16 @@ st.markdown(f"""
     *, *::before, *::after {{
         box-sizing: border-box;
     }}
-    html, body, .stApp, [data-testid="stAppViewContainer"], section.main {{
+    html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stDecoration"], section.main {{
         background-color: {bg_color};
         color: {text_color};
         width: 100% !important;
         max-width: 100vw !important;
-        overflow-x: hidden !important;
+        overflow-x: clip !important;
+    }}
+    ::-webkit-scrollbar:horizontal {{
+        height: 0px !important;
+        display: none !important;
     }}
     [data-testid="stSidebar"] {{
         background-color: {sidebar_bg};
@@ -329,12 +333,12 @@ st.markdown(f"""
     }}
     [data-testid="stAppViewBlockContainer"], .block-container {{
         padding-top: 2.5rem !important;
-        padding-bottom: 5rem !important;
+        padding-bottom: 5.5rem !important;
         padding-left: 1rem !important;
         padding-right: 1rem !important;
         width: 100% !important;
         max-width: 100% !important;
-        overflow-x: hidden !important;
+        overflow-x: clip !important;
     }}
     @media (min-width: 901px) {{
         [data-testid="stAppViewBlockContainer"], .block-container {{
@@ -342,6 +346,16 @@ st.markdown(f"""
             padding-left: 2rem !important;
             padding-right: 2rem !important;
         }}
+    }}
+    [data-testid="stChatInput"],
+    [data-testid="stChatInput"] > div,
+    [data-testid="stBottom"],
+    [data-testid="stBottom"] > div {{
+        max-width: 100vw !important;
+        width: 100% !important;
+        left: 0 !important;
+        right: 0 !important;
+        overflow-x: clip !important;
     }}
     [data-testid="stHorizontalBlock"] {{
         flex-wrap: wrap !important;
