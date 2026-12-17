@@ -1,3 +1,5 @@
+# © جميع الحقوق محفوظة — معاذ مختار (السنة تتحدث تلقائياً)
+
 import streamlit as st
 from google import genai
 import requests
@@ -8,6 +10,7 @@ import uuid
 import random
 import json
 import time
+from datetime import datetime
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont
 from fpdf import FPDF
@@ -19,6 +22,10 @@ load_dotenv()
 
 # Model Configuration (Primary + Fallbacks for 503 high-demand spikes)
 GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+
+def get_copyright_notice() -> str:
+    current_year = datetime.now().year
+    return f"© {current_year} جميع الحقوق محفوظة — معاذ مختار"
 
 # 1. Page Configuration
 st.set_page_config(
@@ -380,6 +387,14 @@ st.markdown(f"""
         background-color: {btn_hover} !important;
         border-color: #94A3B8 !important;
     }}
+    .aziko-footer {{
+        text-align: center;
+        color: {subtext_color};
+        font-size: 0.85rem;
+        margin-top: 2.5rem;
+        padding-top: 1rem;
+        border-top: 1px solid {btn_border};
+    }}
     @media (max-width: 640px) {{
         .hero-title {{ font-size: 1.9rem; }}
         .hero-container {{ margin-top: 1.5rem; }}
@@ -485,19 +500,16 @@ def generate_aziko_image(prompt_text):
 
     proto = "https://"
     attempts = []
-    # 1. Official 2026 Pollinations gateway (if API key is configured)
     if POLLINATIONS_KEY:
         auth_headers = {**base_headers, "Authorization": f"Bearer {POLLINATIONS_KEY}"}
         attempts.append((
             f"{proto}gen.pollinations.ai/image/{encoded_eng}?model=flux&width=1024&height=1024&seed={seed_val}",
             auth_headers
         ))
-    # 2. Public endpoint with translated prompt
     attempts.append((
         f"{proto}image.pollinations.ai/prompt/{encoded_eng}?width=1024&height=1024&nologo=true&seed={seed_val}",
         base_headers
     ))
-    # 3. Fallback with original short prompt
     attempts.append((
         f"{proto}image.pollinations.ai/prompt/{encoded_raw}?width=768&height=768&nologo=true",
         base_headers
@@ -580,7 +592,6 @@ def create_aziko_pdf(topic_prompt):
         pdf.set_font("Helvetica", size=12)
 
     def format_bidi(text_line):
-        # Strip non-BMP characters (emojis) that cause glyph width errors in FPDF
         safe_line = "".join(c for c in text_line if ord(c) <= 0xFFFF)
         if not font_loaded:
             safe_line = safe_line.encode("latin-1", "ignore").decode("latin-1")
@@ -593,6 +604,13 @@ def create_aziko_pdf(topic_prompt):
     header_txt, _ = format_bidi("Aziko AI - Document Generator")
     pdf.set_text_color(66, 133, 244)
     pdf.cell(pdf.epw, 10, header_txt, new_x="LMARGIN", new_y="NEXT", align="C")
+
+    pdf.set_x(pdf.l_margin)
+    copyright_txt, copyright_align = format_bidi(get_copyright_notice())
+    pdf.set_font_size(9)
+    pdf.set_text_color(100, 116, 139)
+    pdf.cell(pdf.epw, 6, copyright_txt, new_x="LMARGIN", new_y="NEXT", align=copyright_align)
+    pdf.set_font_size(12)
     pdf.ln(5)
     pdf.set_text_color(30, 30, 30)
 
@@ -718,9 +736,11 @@ else:
                 st.markdown(msg["content"])
 
 # ---------------------------------------------------------
-# 10. Bottom Chat Input
+# 10. Bottom Chat Input + Dynamic Copyright Footer
 # ---------------------------------------------------------
 if prompt := st.chat_input(ui["placeholder"]):
     with st.spinner("Thinking..."):
         process_user_prompt(prompt)
     st.rerun()
+
+st.markdown(f'<div class="aziko-footer">{get_copyright_notice()}</div>', unsafe_allow_html=True)
