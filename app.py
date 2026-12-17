@@ -35,6 +35,14 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
+# Viewport enforcement for mobile browsers
+st.markdown(
+    """
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+    """,
+    unsafe_allow_html=True,
+)
+
 # 2. 115+ Supported Languages List
 SUPPORTED_LANGUAGES = [
     "English", "العربية", "Français", "Español", "Deutsch", "Italiano", "Português",
