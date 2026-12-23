@@ -11,6 +11,7 @@ import random
 import json
 import time
 import re
+import shutil
 import threading
 import subprocess
 from datetime import datetime
@@ -213,8 +214,8 @@ if "custom_lang_cache" not in st.session_state:
 @st.cache_resource
 def get_reminder_store():
     return {
-        "items": [],  # {"id": str, "time": "HH:MM", "text": str, "fired": bool}
-        "triggered_queue": [],  # {"time": str, "text": str}
+        "items": [],
+        "triggered_queue": [],
         "lock": threading.Lock(),
         "started": False,
     }
@@ -331,31 +332,65 @@ def fetch_usd_egp():
         return float(rate), "open.er-api.com"
     raise ValueError("USD/EGP rate unavailable")
 
-# App launcher (works on local Desktop/Raspberry Pi; limited in hosted browsers)
+# Cloud detection + safe app launcher + web shortcuts
+def is_cloud_environment() -> bool:
+    return bool(
+        os.environ.get("STREAMLIT_SHARING_MODE")
+        or (os.environ.get("STREAMLIT_SERVER_HEADLESS") == "true" and os.path.exists("/mount/src"))
+    )
+
 APP_COMMANDS = {
     "vscode": ["code"],
-    "calc": ["calc"] if os.name == "nt" else ["gnome-calculator"],
-    "notepad": ["notepad"] if os.name == "nt" else ["gedit"],
-    "browser": ["cmd", "/c", "start", "https://www.google.com"] if os.name == "nt" else ["xdg-open", "https://www.google.com"],
+    "calc": ["calc"] if os.name == "nt" else ["gnome-calculator", "xcalc"],
+    "notepad": ["notepad"] if os.name == "nt" else ["gedit", "nano", "xdg-open"],
+    "browser": ["https://www.google.com"],
+}
+
+WEB_SHORTCUTS = {
+    "Google": "https://www.google.com",
+    "YouTube": "https://www.youtube.com",
+    "GitHub": "https://github.com",
+    "Google Docs": "https://docs.google.com",
 }
 
 def open_local_app(app_key: str):
     key = app_key.lower().strip()
-    cmd = APP_COMMANDS.get(key)
-    if not cmd:
+    candidates = APP_COMMANDS.get(key)
+    if not candidates:
         return False, "مش متسجل عندي التطبيق ده."
-    try:
-        subprocess.Popen(cmd, shell=False)
-        return True, f"فتحت {key} على الجهاز."
-    except Exception as e:
-        return False, f"ماقدرتش أفتح {key}: {e}"
+
+    if key == "browser":
+        if os.name == "nt":
+            subprocess.Popen(["cmd", "/c", "start", candidates[0]], shell=False)
+            return True, "فتحت المتصفح."
+        if shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", candidates[0]], shell=False)
+            return True, "فتحت المتصفح."
+        return False, "المتصفح غير متاح على بيئة السيرفر دي."
+
+    if is_cloud_environment():
+        return False, "فتح برامج الجهاز مش مدعوم على السيرفر السحابي؛ الميزة دي للنسخة المحلية أو Raspberry Pi."
+
+    for cmd_name in candidates:
+        exe_path = shutil.which(cmd_name)
+        if exe_path:
+            try:
+                subprocess.Popen([exe_path], shell=False)
+                return True, f"فتحت {key} على الجهاز."
+            except Exception as e:
+                return False, f"ماقدرتش أفتح {key}: {e}"
+
+    return False, f"التطبيق {key} مش متثبت على الجهاز ده."
 
 def handle_buddy_commands(prompt_text: str):
     text = prompt_text.strip()
     lower = text.lower()
 
-    # Reminder command: "فكرني الساعة 22:30 أذاكر" or "remind me at 22:30 to study"
-    m = re.search(r"(?:فكرني|ذكرني|رن علي|remind me)\s*(?:الساعة|at)?\s*(\d{1,2}:\d{2})\s*(?:إني|اني|أني|بـ|to)?\s*(.+)", text, re.IGNORECASE)
+    m = re.search(
+        r"(?:فكرني|ذكرني|رن علي|remind me)\s*(?:الساعة|at)?\s*(\d{1,2}:\d{2})\s*(?:إني|اني|أني|بـ|to)?\s*(.+)",
+        text,
+        re.IGNORECASE,
+    )
     if m:
         hh, mm = m.group(1).split(":")
         time_str = f"{int(hh):02d}:{int(mm):02d}"
@@ -363,7 +398,6 @@ def handle_buddy_commands(prompt_text: str):
         if add_reminder(time_str, msg):
             return f"تمام يا صاحبي، هارن عليك الساعة **{time_str}** وأفكرك بـ: **{msg}**."
 
-    # Prayer times
     if any(k in lower for k in ["مواقيت الصلاة", "الصلاة", "prayer times", "الأذان"]):
         try:
             t = fetch_prayer_times()
@@ -375,7 +409,6 @@ def handle_buddy_commands(prompt_text: str):
         except Exception as e:
             return f"ماعرفتش أجيب مواقيت الصلاة دلوقتي: {e}"
 
-    # Weather
     if any(k in lower for k in ["الطقس", "الجو", "weather"]):
         try:
             w = fetch_weather()
@@ -383,7 +416,6 @@ def handle_buddy_commands(prompt_text: str):
         except Exception as e:
             return f"ماعرفتش أجيب الطقس دلوقتي: {e}"
 
-    # USD/EGP
     if any(k in lower for k in ["الدولار", "سعر الدولار", "usd", "exchange rate"]):
         try:
             rate, src = fetch_usd_egp()
@@ -391,7 +423,6 @@ def handle_buddy_commands(prompt_text: str):
         except Exception as e:
             return f"ماعرفتش أجيب سعر الدولار دلوقتي: {e}"
 
-    # Open app
     if any(k in lower for k in ["افتح", "شغل", "open "]):
         for key in APP_COMMANDS:
             if key in lower:
@@ -487,7 +518,7 @@ with reminder_store["lock"]:
             "content": f"⏰ **رنّة ميعاد ({trig['time']}):** بذكّرك باللي قلته: **{trig['text']}**"
         })
 
-# 6. Custom CSS (Mobile-First, Clip Overflow, Clean Bottom Bar)
+# 6. Custom CSS
 is_dark = st.session_state.theme == "Dark"
 bg_color = "#0E1117" if is_dark else "#FFFFFF"
 sidebar_bg = "#161B22" if is_dark else "#F8FAFC"
@@ -625,8 +656,7 @@ with st.sidebar:
         col1, col2, col3 = st.columns(3)
         if col1.button("🕌 الصلاة"):
             try:
-                t = fetch_prayer_times()
-                st.write(t)
+                st.write(fetch_prayer_times())
             except Exception as e:
                 st.error(str(e))
         if col2.button("🌤️ الطقس"):
@@ -642,10 +672,15 @@ with st.sidebar:
                 st.error(str(e))
 
     with st.expander("🚀 فتح تطبيق"):
-        chosen_app = st.selectbox("اختار تطبيق", list(APP_COMMANDS.keys()))
-        if st.button("افتح الآن", use_container_width=True):
-            ok, msg = open_local_app(chosen_app)
-            (st.success if ok else st.warning)(msg)
+        if is_cloud_environment():
+            st.caption("على السيرفر السحابي استخدم الروابط السريعة:")
+            for label, url in WEB_SHORTCUTS.items():
+                st.link_button(f"🌐 {label}", url, use_container_width=True)
+        else:
+            chosen_app = st.selectbox("اختار تطبيق", list(APP_COMMANDS.keys()))
+            if st.button("افتح الآن", use_container_width=True):
+                ok, msg = open_local_app(chosen_app)
+                (st.success if ok else st.warning)(msg)
 
     st.markdown("---")
     st.caption(ui["recent"])
@@ -837,7 +872,6 @@ def process_user_prompt(prompt_text, override_mode_idx=None):
 
     messages.append({"role": "user", "type": "text", "content": prompt_text})
 
-    # Fast local buddy actions in Chat mode
     if active_mode == 0:
         local_reply = handle_buddy_commands(prompt_text)
         if local_reply:
