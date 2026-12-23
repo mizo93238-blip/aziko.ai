@@ -288,45 +288,73 @@ def is_cloud_environment() -> bool:
 APP_COMMANDS = {
     "vscode": ["code"],
     "calc": ["calc"] if os.name == "nt" else ["gnome-calculator", "xcalc"],
-    "notepad": ["notepad"] if os.name == "nt" else ["gedit", "nano", "xdg-open"],
-    "browser": ["https://www.google.com"],
+    "notepad": ["notepad"] if os.name == "nt" else ["gedit", "mousepad", "nano"],
+    "whatsapp": ["whatsapp"] if os.name == "nt" else ["whatsapp-for-linux"],
+    "telegram": ["Telegram"] if os.name == "nt" else ["telegram-desktop"],
+    "discord": ["Discord"] if os.name == "nt" else ["discord"],
+    "spotify": ["Spotify"] if os.name == "nt" else ["spotify"],
+    "github": ["GitHubDesktop"] if os.name == "nt" else ["github-desktop"],
 }
 
 WEB_SHORTCUTS = {
     "Google": "https://www.google.com",
     "YouTube": "https://www.youtube.com",
-    "GitHub": "https://github.com",
+    "WhatsApp Web": "https://web.whatsapp.com",
+    "Telegram Web": "https://web.telegram.org",
     "Google Docs": "https://docs.google.com",
+    "Google Sheets": "https://sheets.google.com",
+    "Google Drive": "https://drive.google.com",
+    "Google Maps": "https://maps.google.com",
+    "GitHub": "https://github.com",
+    "VS Code Web": "https://vscode.dev",
+    "Canva": "https://www.canva.com",
+    "Suno": "https://suno.com",
+    "Calculator": "https://www.desmos.com/scientific",
+    "Notepad": "https://anotepad.com",
+}
+
+ALIAS_TO_WEB = {
+    "browser": "https://www.google.com",
+    "google": "https://www.google.com",
+    "youtube": "https://www.youtube.com",
+    "يوتيوب": "https://www.youtube.com",
+    "whatsapp": "https://web.whatsapp.com",
+    "واتساب": "https://web.whatsapp.com",
+    "telegram": "https://web.telegram.org",
+    "تيليجرام": "https://web.telegram.org",
+    "docs": "https://docs.google.com",
+    "sheets": "https://sheets.google.com",
+    "drive": "https://drive.google.com",
+    "maps": "https://maps.google.com",
+    "خرائط": "https://maps.google.com",
+    "github": "https://github.com",
+    "vscode": "https://vscode.dev",
+    "canva": "https://www.canva.com",
+    "suno": "https://suno.com",
+    "calc": "https://www.desmos.com/scientific",
+    "حاسبة": "https://www.desmos.com/scientific",
+    "notepad": "https://anotepad.com",
+    "مفكرة": "https://anotepad.com",
 }
 
 def open_local_app(app_key: str):
     key = app_key.lower().strip()
-    candidates = APP_COMMANDS.get(key)
-    if not candidates:
-        return False, "مش متسجل عندي التطبيق ده."
+    web_url = ALIAS_TO_WEB.get(key)
 
-    if key == "browser":
-        if os.name == "nt":
-            subprocess.Popen(["cmd", "/c", "start", candidates[0]], shell=False)
-            return True, "فتحت المتصفح."
-        if shutil.which("xdg-open"):
-            subprocess.Popen(["xdg-open", candidates[0]], shell=False)
-            return True, "فتحت المتصفح."
-        return False, "المتصفح غير متاح على بيئة السيرفر دي."
+    if not is_cloud_environment() and key in APP_COMMANDS:
+        for cmd_name in APP_COMMANDS[key]:
+            exe_path = shutil.which(cmd_name)
+            if exe_path:
+                try:
+                    subprocess.Popen([exe_path], shell=False)
+                    return True, f"فتحت {key} على الجهاز."
+                except Exception:
+                    break
 
-    if is_cloud_environment():
-        return False, "فتح برامج الجهاز مش مدعوم على السيرفر السحابي؛ الميزة دي للنسخة المحلية أو Raspberry Pi."
+    if web_url:
+        return True, f"افتح [{key}]({web_url})"
 
-    for cmd_name in candidates:
-        exe_path = shutil.which(cmd_name)
-        if exe_path:
-            try:
-                subprocess.Popen([exe_path], shell=False)
-                return True, f"فتحت {key} على الجهاز."
-            except Exception as e:
-                return False, f"ماقدرتش أفتح {key}: {e}"
-
-    return False, f"التطبيق {key} مش متثبت على الجهاز ده."
+    return False, "مش لاقي التطبيق ده، جرّب اسم تاني من القائمة."
 
 def handle_buddy_commands(prompt_text: str):
     text = prompt_text.strip()
@@ -364,16 +392,14 @@ def handle_buddy_commands(prompt_text: str):
             return f"ماعرفتش أجيب سعر الدولار دلوقتي: {e}"
 
     if any(k in lower for k in ["افتح", "شغل", "open "]):
+        for alias in sorted(ALIAS_TO_WEB.keys(), key=len, reverse=True):
+            if alias in lower:
+                _, reply = open_local_app(alias)
+                return reply
         for key in APP_COMMANDS:
             if key in lower:
                 _, reply = open_local_app(key)
                 return reply
-        if "حاسبة" in text or "calculator" in lower:
-            _, reply = open_local_app("calc")
-            return reply
-        if "متصفح" in text or "browser" in lower:
-            _, reply = open_local_app("browser")
-            return reply
 
     return None
 
@@ -610,7 +636,7 @@ with st.sidebar:
 
     with st.expander("🚀 فتح تطبيق"):
         if is_cloud_environment():
-            st.caption("على السيرفر السحابي استخدم الروابط السريعة:")
+            st.caption("روابط سريعة (تعمل على السحابة والموبايل):")
             for label, url in WEB_SHORTCUTS.items():
                 st.link_button(f"🌐 {label}", url, use_container_width=True)
         else:
@@ -618,6 +644,9 @@ with st.sidebar:
             if st.button("افتح الآن", use_container_width=True):
                 ok, msg = open_local_app(chosen_app)
                 (st.success if ok else st.warning)(msg)
+            st.caption("روابط ويب سريعة:")
+            for label, url in list(WEB_SHORTCUTS.items())[:6]:
+                st.link_button(f"🌐 {label}", url, use_container_width=True)
 
     st.markdown("---")
     st.caption(ui["recent"])
