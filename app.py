@@ -10,6 +10,9 @@ import uuid
 import random
 import json
 import time
+import re
+import threading
+import subprocess
 from datetime import datetime
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFont
@@ -192,17 +195,67 @@ if "current_chat_id" not in st.session_state:
 if "theme" not in st.session_state:
     st.session_state.theme = "Light"
 if "lang" not in st.session_state:
-    st.session_state.lang = "English"
+    st.session_state.lang = "العربية"
 if "show_settings" not in st.session_state:
     st.session_state.show_settings = False
 if "live_mode" not in st.session_state:
     st.session_state.live_mode = False
+if "buddy_mode" not in st.session_state:
+    st.session_state.buddy_mode = True
 if "greeting_idx" not in st.session_state:
     st.session_state.greeting_idx = random.randint(0, 100)
 if "sug_seed" not in st.session_state:
     st.session_state.sug_seed = random.randint(1, 10000)
 if "custom_lang_cache" not in st.session_state:
     st.session_state.custom_lang_cache = {}
+
+# Shared background state for reminders (persists across reruns in same process)
+@st.cache_resource
+def get_reminder_store():
+    return {
+        "items": [],  # {"id": str, "time": "HH:MM", "text": str, "fired": bool}
+        "triggered_queue": [],  # {"time": str, "text": str}
+        "lock": threading.Lock(),
+        "started": False,
+    }
+
+reminder_store = get_reminder_store()
+
+def add_reminder(time_hhmm: str, text: str):
+    clean_time = time_hhmm.strip()
+    clean_text = text.strip()
+    if not re.match(r"^\d{2}:\d{2}$", clean_time) or not clean_text:
+        return False
+    with reminder_store["lock"]:
+        reminder_store["items"].append({
+            "id": str(uuid.uuid4())[:8],
+            "time": clean_time,
+            "text": clean_text,
+            "fired": False,
+        })
+    return True
+
+def _reminder_worker():
+    while True:
+        now_str = datetime.now().strftime("%H:%M")
+        with reminder_store["lock"]:
+            for item in reminder_store["items"]:
+                if not item["fired"] and item["time"] == now_str:
+                    item["fired"] = True
+                    reminder_store["triggered_queue"].append({
+                        "time": item["time"],
+                        "text": item["text"],
+                    })
+        time.sleep(15)
+
+def ensure_reminder_thread():
+    with reminder_store["lock"]:
+        if not reminder_store["started"]:
+            reminder_store["started"] = True
+            t = threading.Thread(target=_reminder_worker, daemon=True)
+            t.start()
+
+ensure_reminder_thread()
 
 # 5. Safe Secret Retrieval & Resilient Gemini Call
 def get_secret(key_name):
@@ -216,6 +269,7 @@ def get_secret(key_name):
 
 GEMINI_KEY = get_secret("GEMINI_API_KEY")
 POLLINATIONS_KEY = get_secret("POLLINATIONS_API_KEY")
+EXCHANGERATE_KEY = get_secret("EXCHANGERATE_API_KEY")
 
 client = genai.Client(api_key=GEMINI_KEY) if GEMINI_KEY else None
 
@@ -236,6 +290,121 @@ def call_gemini_resilient(prompt_contents):
                     continue
                 break
     raise last_err
+
+# ---------------------------------------------------------
+# Live Data Helpers (Prayer Times, Weather, USD/EGP) with Cache
+# ---------------------------------------------------------
+@st.cache_data(ttl=3600)
+def fetch_prayer_times(city="Fakous", country="Egypt"):
+    url = "https://api.aladhan.com/v1/timingsByCity"
+    resp = requests.get(url, params={"city": city, "country": country}, timeout=10)
+    resp.raise_for_status()
+    timings = resp.json()["data"]["timings"]
+    return {k: timings[k] for k in ("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")}
+
+@st.cache_data(ttl=900)
+def fetch_weather(lat=30.728, lon=31.737):
+    url = "https://api.open-meteo.com/v1/forecast"
+    resp = requests.get(
+        url,
+        params={"latitude": lat, "longitude": lon, "current_weather": True},
+        timeout=10,
+    )
+    resp.raise_for_status()
+    cw = resp.json().get("current_weather", {})
+    return {"temp_c": cw.get("temperature"), "wind_kmh": cw.get("windspeed")}
+
+@st.cache_data(ttl=1800)
+def fetch_usd_egp():
+    if EXCHANGERATE_KEY:
+        url = f"https://v6.exchangerate-api.com/v6/{EXCHANGERATE_KEY}/pair/USD/EGP"
+        resp = requests.get(url, timeout=10)
+        resp.raise_for_status()
+        rate = resp.json().get("conversion_rate")
+        if rate is not None:
+            return float(rate), "ExchangeRate-API"
+    url = "https://open.er-api.com/v6/latest/USD"
+    resp = requests.get(url, timeout=10)
+    resp.raise_for_status()
+    rate = resp.json().get("rates", {}).get("EGP")
+    if rate is not None:
+        return float(rate), "open.er-api.com"
+    raise ValueError("USD/EGP rate unavailable")
+
+# App launcher (works on local Desktop/Raspberry Pi; limited in hosted browsers)
+APP_COMMANDS = {
+    "vscode": ["code"],
+    "calc": ["calc"] if os.name == "nt" else ["gnome-calculator"],
+    "notepad": ["notepad"] if os.name == "nt" else ["gedit"],
+    "browser": ["cmd", "/c", "start", "https://www.google.com"] if os.name == "nt" else ["xdg-open", "https://www.google.com"],
+}
+
+def open_local_app(app_key: str):
+    key = app_key.lower().strip()
+    cmd = APP_COMMANDS.get(key)
+    if not cmd:
+        return False, "مش متسجل عندي التطبيق ده."
+    try:
+        subprocess.Popen(cmd, shell=False)
+        return True, f"فتحت {key} على الجهاز."
+    except Exception as e:
+        return False, f"ماقدرتش أفتح {key}: {e}"
+
+def handle_buddy_commands(prompt_text: str):
+    text = prompt_text.strip()
+    lower = text.lower()
+
+    # Reminder command: "فكرني الساعة 22:30 أذاكر" or "remind me at 22:30 to study"
+    m = re.search(r"(?:فكرني|ذكرني|رن علي|remind me)\s*(?:الساعة|at)?\s*(\d{1,2}:\d{2})\s*(?:إني|اني|أني|بـ|to)?\s*(.+)", text, re.IGNORECASE)
+    if m:
+        hh, mm = m.group(1).split(":")
+        time_str = f"{int(hh):02d}:{int(mm):02d}"
+        msg = m.group(2).strip()
+        if add_reminder(time_str, msg):
+            return f"تمام يا صاحبي، هارن عليك الساعة **{time_str}** وأفكرك بـ: **{msg}**."
+
+    # Prayer times
+    if any(k in lower for k in ["مواقيت الصلاة", "الصلاة", "prayer times", "الأذان"]):
+        try:
+            t = fetch_prayer_times()
+            return (
+                "مواقيت الصلاة في **فاقوس**:\n"
+                f"- الفجر: {t['Fajr']}\n- الظهر: {t['Dhuhr']}\n- العصر: {t['Asr']}\n"
+                f"- المغرب: {t['Maghrib']}\n- العشاء: {t['Isha']}"
+            )
+        except Exception as e:
+            return f"ماعرفتش أجيب مواقيت الصلاة دلوقتي: {e}"
+
+    # Weather
+    if any(k in lower for k in ["الطقس", "الجو", "weather"]):
+        try:
+            w = fetch_weather()
+            return f"الجو في **فاقوس** دلوقتي حوالي **{w['temp_c']}°C** وسرعة الرياح **{w['wind_kmh']} كم/س**."
+        except Exception as e:
+            return f"ماعرفتش أجيب الطقس دلوقتي: {e}"
+
+    # USD/EGP
+    if any(k in lower for k in ["الدولار", "سعر الدولار", "usd", "exchange rate"]):
+        try:
+            rate, src = fetch_usd_egp()
+            return f"سعر الدولار مقابل الجنيه دلوقتي حوالي **{rate:.2f} ج.م** (مصدر: {src})."
+        except Exception as e:
+            return f"ماعرفتش أجيب سعر الدولار دلوقتي: {e}"
+
+    # Open app
+    if any(k in lower for k in ["افتح", "شغل", "open "]):
+        for key in APP_COMMANDS:
+            if key in lower:
+                _, reply = open_local_app(key)
+                return reply
+        if "حاسبة" in text or "calculator" in lower:
+            _, reply = open_local_app("calc")
+            return reply
+        if "متصفح" in text or "browser" in lower:
+            _, reply = open_local_app("browser")
+            return reply
+
+    return None
 
 # Dynamic UI Translator for any of the 115+ Languages
 def get_ui_pack(target_lang):
@@ -308,6 +477,16 @@ ui = get_ui_pack(st.session_state.lang)
 current_chat = st.session_state.chats[st.session_state.current_chat_id]
 messages = current_chat["messages"]
 
+# Drain any triggered reminders into current chat
+with reminder_store["lock"]:
+    while reminder_store["triggered_queue"]:
+        trig = reminder_store["triggered_queue"].pop(0)
+        messages.append({
+            "role": "assistant",
+            "type": "text",
+            "content": f"⏰ **رنّة ميعاد ({trig['time']}):** بذكّرك باللي قلته: **{trig['text']}**"
+        })
+
 # 6. Custom CSS (Mobile-First, Clip Overflow, Clean Bottom Bar)
 is_dark = st.session_state.theme == "Dark"
 bg_color = "#0E1117" if is_dark else "#FFFFFF"
@@ -320,19 +499,13 @@ btn_hover = "#273549" if is_dark else "#F1F5F9"
 
 st.markdown(f"""
 <style>
-    *, *::before, *::after {{
-        box-sizing: border-box;
-    }}
+    *, *::before, *::after {{ box-sizing: border-box; }}
     html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stDecoration"], section.main {{
         background-color: {bg_color};
         color: {text_color};
         width: 100% !important;
         max-width: 100vw !important;
         overflow-x: clip !important;
-    }}
-    ::-webkit-scrollbar:horizontal {{
-        height: 0px !important;
-        display: none !important;
     }}
     [data-testid="stSidebar"] {{
         background-color: {sidebar_bg};
@@ -354,44 +527,6 @@ st.markdown(f"""
             padding-left: 2rem !important;
             padding-right: 2rem !important;
         }}
-    }}
-    [data-testid="stChatInput"],
-    [data-testid="stChatInput"] > div,
-    [data-testid="stBottom"],
-    [data-testid="stBottom"] > div {{
-        max-width: 100vw !important;
-        width: 100% !important;
-        left: 0 !important;
-        right: 0 !important;
-        overflow-x: clip !important;
-    }}
-    [data-testid="stHorizontalBlock"] {{
-        flex-wrap: wrap !important;
-        gap: 0.5rem !important;
-    }}
-    [data-testid="stHorizontalBlock"] > div {{
-        min-width: 0 !important;
-        flex: 1 1 100% !important;
-    }}
-    .stMarkdown, .stMarkdown p, .stMarkdown pre, .stMarkdown code, [data-testid="stChatMessage"], .stAlert {{
-        max-width: 100% !important;
-        min-width: 0 !important;
-        overflow-wrap: anywhere !important;
-        word-break: break-word !important;
-    }}
-    .stMarkdown pre {{
-        white-space: pre-wrap !important;
-    }}
-    [data-testid="stSidebar"] div.stButton:first-of-type > button {{
-        background-color: #1A73E8 !important;
-        color: white !important;
-        border: none !important;
-        border-radius: 10px !important;
-        font-weight: 600 !important;
-        padding: 0.55rem 1rem !important;
-    }}
-    [data-testid="stSidebar"] div.stButton:first-of-type > button:hover {{
-        background-color: #1557B0 !important;
     }}
     .aziko-header {{
         display: flex;
@@ -416,10 +551,6 @@ st.markdown(f"""
         margin-bottom: 1.5rem;
         padding: 0 0.5rem;
     }}
-    .hero-icon {{
-        font-size: 2.2rem;
-        margin-bottom: 0.4rem;
-    }}
     .hero-title {{
         font-size: 2.4rem;
         font-weight: 700;
@@ -434,28 +565,16 @@ st.markdown(f"""
         color: {subtext_color};
         margin-top: 0.6rem;
     }}
-    .suggestion-wrapper {{
-        width: 100%;
-        max-width: 680px;
-        margin: 0 auto;
-    }}
     .suggestion-wrapper div.stButton > button {{
         background-color: {btn_bg} !important;
         color: {text_color} !important;
         border: 1px solid {btn_border} !important;
         border-radius: 10px !important;
         padding: 0.65rem 1rem !important;
-        font-size: 0.9rem !important;
-        font-weight: 400 !important;
-        white-space: normal !important;
-        height: auto !important;
         text-align: start !important;
-        box-shadow: 0 1px 2px rgba(0,0,0,0.03);
-        transition: all 0.15s ease;
     }}
     .suggestion-wrapper div.stButton > button:hover {{
         background-color: {btn_hover} !important;
-        border-color: #94A3B8 !important;
     }}
     .aziko-footer {{
         text-align: center;
@@ -464,10 +583,6 @@ st.markdown(f"""
         margin-top: 2.5rem;
         padding-top: 1rem;
         border-top: 1px solid {btn_border};
-    }}
-    @media (max-width: 640px) {{
-        .hero-title {{ font-size: 1.8rem; }}
-        .hero-container {{ margin-top: 1rem; }}
     }}
 </style>
 """, unsafe_allow_html=True)
@@ -486,12 +601,51 @@ with st.sidebar:
 
     st.markdown("---")
     st.caption(ui["mode_label"])
-    selected_mode_label = st.radio(
-        "Mode",
-        ui["modes"],
-        label_visibility="collapsed"
-    )
-    selected_mode_idx = ui["modes"].index(selected_mode_label)  # 0=Chat, 1=Image, 2=PDF
+    selected_mode_label = st.radio("Mode", ui["modes"], label_visibility="collapsed")
+    selected_mode_idx = ui["modes"].index(selected_mode_label)
+
+    st.markdown("---")
+    st.session_state.buddy_mode = st.toggle("🤝 أسلوب الصاحب (مصري)", value=st.session_state.buddy_mode)
+
+    with st.expander("⏰ المنبّه والتذكيرات"):
+        rem_time = st.text_input("الوقت (HH:MM)", value="22:30", key="rem_time_input")
+        rem_text = st.text_input("الكلام اللي أفكرك بيه", placeholder="ذاكر علوم", key="rem_text_input")
+        if st.button("إضافة تنبيه", use_container_width=True):
+            if add_reminder(rem_time, rem_text):
+                st.success("اتسجل التنبيه!")
+            else:
+                st.warning("اكتب الوقت بصيغة HH:MM والنص.")
+        with reminder_store["lock"]:
+            active_rems = list(reminder_store["items"])
+        for r in active_rems[-5:]:
+            status = "✅ رن" if r["fired"] else "⏳ منتظر"
+            st.caption(f"{r['time']} — {r['text']} ({status})")
+
+    with st.expander("📡 لحظي (صلاة / طقس / دولار)"):
+        col1, col2, col3 = st.columns(3)
+        if col1.button("🕌 الصلاة"):
+            try:
+                t = fetch_prayer_times()
+                st.write(t)
+            except Exception as e:
+                st.error(str(e))
+        if col2.button("🌤️ الطقس"):
+            try:
+                st.write(fetch_weather())
+            except Exception as e:
+                st.error(str(e))
+        if col3.button("💵 الدولار"):
+            try:
+                rate, src = fetch_usd_egp()
+                st.write(f"{rate:.2f} EGP ({src})")
+            except Exception as e:
+                st.error(str(e))
+
+    with st.expander("🚀 فتح تطبيق"):
+        chosen_app = st.selectbox("اختار تطبيق", list(APP_COMMANDS.keys()))
+        if st.button("افتح الآن", use_container_width=True):
+            ok, msg = open_local_app(chosen_app)
+            (st.success if ok else st.warning)(msg)
 
     st.markdown("---")
     st.caption(ui["recent"])
@@ -527,7 +681,7 @@ with st.sidebar:
             st.rerun()
 
 # ---------------------------------------------------------
-# 8. Top Header Row (Responsive Flexbox - No Column Slider)
+# 8. Top Header Row
 # ---------------------------------------------------------
 st.markdown('<div class="aziko-header"><div class="top-brand">🤖 Aziko AI</div></div>', unsafe_allow_html=True)
 if st.button(ui["live_btn"], key="live_toggle_btn"):
@@ -544,7 +698,6 @@ if st.session_state.live_mode:
 def generate_aziko_image(prompt_text):
     raw_clean = prompt_text.strip(" '\"\n\r")
     eng_prompt = raw_clean
-
     if client:
         try:
             trans = call_gemini_resilient(
@@ -560,25 +713,20 @@ def generate_aziko_image(prompt_text):
     encoded_eng = urllib.parse.quote(eng_prompt)
     encoded_raw = urllib.parse.quote(raw_clean[:200])
     seed_val = random.randint(1, 99999)
+    base_headers = {"User-Agent": "Mozilla/5.0"}
 
-    base_headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
-    }
-
-    proto = "https://"
     attempts = []
     if POLLINATIONS_KEY:
-        auth_headers = {**base_headers, "Authorization": f"Bearer {POLLINATIONS_KEY}"}
         attempts.append((
-            f"{proto}gen.pollinations.ai/image/{encoded_eng}?model=flux&width=1024&height=1024&seed={seed_val}",
-            auth_headers
+            f"[https://gen.pollinations.ai/image/](https://gen.pollinations.ai/image/){encoded_eng}?model=flux&width=1024&height=1024&seed={seed_val}",
+            {**base_headers, "Authorization": f"Bearer {POLLINATIONS_KEY}"}
         ))
     attempts.append((
-        f"{proto}image.pollinations.ai/prompt/{encoded_eng}?width=1024&height=1024&nologo=true&seed={seed_val}",
+        f"[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/){encoded_eng}?width=1024&height=1024&nologo=true&seed={seed_val}",
         base_headers
     ))
     attempts.append((
-        f"{proto}image.pollinations.ai/prompt/{encoded_raw}?width=768&height=768&nologo=true",
+        f"[https://image.pollinations.ai/prompt/](https://image.pollinations.ai/prompt/){encoded_raw}?width=768&height=768&nologo=true",
         base_headers
     ))
 
@@ -597,29 +745,19 @@ def generate_aziko_image(prompt_text):
     if img is None:
         raise Exception(f"Image service temporarily busy. Details: {last_err}")
 
-    # Apply "Aziko AI" Watermark
     overlay = Image.new("RGBA", img.size, (255, 255, 255, 0))
     draw = ImageDraw.Draw(overlay)
-
     font_size = max(24, img.width // 26)
-    font = None
-    for f_path in [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "C:/Windows/Fonts/arialbd.ttf"
-    ]:
+    font = ImageFont.load_default()
+    for f_path in ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "C:/Windows/Fonts/arialbd.ttf"]:
         if os.path.exists(f_path):
             font = ImageFont.truetype(f_path, font_size)
             break
-    if not font:
-        font = ImageFont.load_default()
 
     watermark_text = "Aziko AI"
     bbox = draw.textbbox((0, 0), watermark_text, font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-
-    x = img.width - tw - 24
-    y = img.height - th - 24
-
+    x, y = img.width - tw - 24, img.height - th - 24
     draw.rounded_rectangle([x - 12, y - 6, x + tw + 12, y + th + 10], radius=8, fill=(15, 23, 42, 175))
     draw.text((x, y), watermark_text, font=font, fill=(255, 255, 255, 245))
 
@@ -629,7 +767,7 @@ def generate_aziko_image(prompt_text):
     return buf.getvalue()
 
 # ---------------------------------------------------------
-# Helper 2: Instant PDF Document Generator (Fixed Horizontal Width)
+# Helper 2: Instant PDF Document Generator
 # ---------------------------------------------------------
 def create_aziko_pdf(topic_prompt):
     sys_prompt = (
@@ -646,10 +784,7 @@ def create_aziko_pdf(topic_prompt):
     pdf.set_auto_page_break(auto=True, margin=15)
 
     font_loaded = False
-    for font_path in [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "C:/Windows/Fonts/arial.ttf"
-    ]:
+    for font_path in ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "C:/Windows/Fonts/arial.ttf"]:
         if os.path.exists(font_path):
             pdf.add_font("CustomFont", "", font_path)
             pdf.set_font("CustomFont", size=12)
@@ -667,12 +802,10 @@ def create_aziko_pdf(topic_prompt):
             return get_display(reshaped), "R"
         return safe_line, "L"
 
-    pdf.set_x(pdf.l_margin)
     header_txt, _ = format_bidi("Aziko AI - Document Generator")
     pdf.set_text_color(66, 133, 244)
     pdf.cell(pdf.epw, 10, header_txt, new_x="LMARGIN", new_y="NEXT", align="C")
 
-    pdf.set_x(pdf.l_margin)
     copyright_txt, copyright_align = format_bidi(get_copyright_notice())
     pdf.set_font_size(9)
     pdf.set_text_color(100, 116, 139)
@@ -704,6 +837,13 @@ def process_user_prompt(prompt_text, override_mode_idx=None):
 
     messages.append({"role": "user", "type": "text", "content": prompt_text})
 
+    # Fast local buddy actions in Chat mode
+    if active_mode == 0:
+        local_reply = handle_buddy_commands(prompt_text)
+        if local_reply:
+            messages.append({"role": "assistant", "type": "text", "content": local_reply})
+            return
+
     if not client and active_mode != 1:
         messages.append({
             "role": "assistant",
@@ -712,18 +852,14 @@ def process_user_prompt(prompt_text, override_mode_idx=None):
         })
         return
 
-    if active_mode == 1:  # Create Image
+    if active_mode == 1:
         try:
             img_bytes = generate_aziko_image(prompt_text)
-            messages.append({
-                "role": "assistant",
-                "type": "image",
-                "data": img_bytes
-            })
+            messages.append({"role": "assistant", "type": "image", "data": img_bytes})
         except Exception as e:
             messages.append({"role": "assistant", "type": "text", "content": f"Error generating image: {e}"})
 
-    elif active_mode == 2:  # Create PDF
+    elif active_mode == 2:
         try:
             pdf_bytes, preview_text = create_aziko_pdf(prompt_text)
             messages.append({
@@ -736,24 +872,24 @@ def process_user_prompt(prompt_text, override_mode_idx=None):
         except Exception as e:
             messages.append({"role": "assistant", "type": "text", "content": f"Error creating PDF: {e}"})
 
-    else:  # Chat
+    else:
         try:
+            buddy_rule = (
+                "اتكلم مصري طبيعي زي صاحب قريب، خفيف ومباشر من غير مقدمات طويلة. "
+                if st.session_state.buddy_mode else ""
+            )
             sys_instruction = (
-                f"Respond strictly in {st.session_state.lang} unless the user explicitly writes in another language. "
+                f"{buddy_rule}Respond strictly in {st.session_state.lang} unless the user explicitly writes in another language. "
                 + ("Keep your response concise and conversational." if st.session_state.live_mode else "")
             )
             full_prompt = f"{sys_instruction}\n\n{prompt_text}".strip()
             response = call_gemini_resilient(full_prompt)
-            messages.append({
-                "role": "assistant",
-                "type": "text",
-                "content": response.text
-            })
+            messages.append({"role": "assistant", "type": "text", "content": response.text})
         except Exception as e:
             messages.append({"role": "assistant", "type": "text", "content": f"Error: {e}"})
 
 # ---------------------------------------------------------
-# 9. Main View: Dynamic Welcome Screen + Dynamic Suggestions OR Chat History
+# 9. Main View
 # ---------------------------------------------------------
 if len(messages) == 0:
     greetings_list = ui["greetings"]
@@ -790,21 +926,19 @@ else:
                     with st.expander("👁️ Preview Text"):
                         st.write(msg["preview"])
                 st.download_button(
-                    label="📥 Download PDF",
+                    "⬇️ Download PDF",
                     data=msg["data"],
-                    file_name="Aziko_AI_Document.pdf",
+                    file_name=f"aziko_{idx}.pdf",
                     mime="application/pdf",
-                    key=f"dl_{st.session_state.current_chat_id}_{idx}"
+                    key=f"pdf_dl_{idx}"
                 )
             else:
-                st.markdown(msg["content"])
+                st.markdown(msg.get("content", ""))
 
-# ---------------------------------------------------------
-# 10. Bottom Chat Input + Dynamic Copyright Footer
-# ---------------------------------------------------------
-if prompt := st.chat_input(ui["placeholder"]):
-    with st.spinner("Thinking..."):
-        process_user_prompt(prompt)
+user_input = st.chat_input(ui["placeholder"])
+if user_input:
+    with st.spinner("Working on it..."):
+        process_user_prompt(user_input)
     st.rerun()
 
 st.markdown(f'<div class="aziko-footer">{get_copyright_notice()}</div>', unsafe_allow_html=True)
