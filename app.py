@@ -21,17 +21,14 @@ from fpdf import FPDF
 import arabic_reshaper
 from bidi.algorithm import get_display
 
-# Load environment variables from .env (for local development)
 load_dotenv()
 
-# Model Configuration (Primary + Fallbacks for 503 high-demand spikes)
 GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
 
 def get_copyright_notice() -> str:
     current_year = datetime.now().year
     return f"© {current_year} جميع الحقوق محفوظة — معاذ مختار"
 
-# 1. Page Configuration
 st.set_page_config(
     page_title="Aziko AI",
     page_icon="🤖",
@@ -39,7 +36,6 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# Viewport enforcement for mobile browsers
 st.markdown(
     """
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
@@ -47,7 +43,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# 2. 115+ Supported Languages List
 SUPPORTED_LANGUAGES = [
     "English", "العربية", "Français", "Español", "Deutsch", "Italiano", "Português",
     "Русский", "中文 (简体)", "中文 (繁體)", "日本語", "한국어", "हिन्दी", "Türkçe",
@@ -70,7 +65,6 @@ SUPPORTED_LANGUAGES = [
     "অসমীয়া", "ଓଡ଼ିଆ", "मैथिली", "संस्कृतम्", "سنڌي"
 ]
 
-# 3. Built-in Instant UI Packs + Dynamic Translation for All 115+ Languages
 BASE_LANG_DATA = {
     "English": {
         "new_chat": "🖋️ New Chat",
@@ -88,22 +82,13 @@ BASE_LANG_DATA = {
             ("Hi! Let’s get into it", "Ask anything, create HD images, or generate instant PDFs."),
             ("Hello! Ready to create?", "Chat, design AI images, or build structured PDF documents."),
             ("Hi there! Let’s go in", "What would you like to explore, generate, or write today?"),
-            ("Welcome to Aziko AI!", "Your smart assistant for chat, HD art, and PDF creation."),
-            ("Hey! What’s on your mind?", "Ask a question, describe an image, or request a PDF."),
-            ("Let’s build something great!", "Start a conversation, generate visuals, or export a PDF.")
+            ("Welcome to Aziko AI!", "Your smart assistant for chat, HD art, and PDF creation.")
         ],
         "suggestions": [
             ("🌴 Build a bucket list of amazing places to visit", 0),
             ("💡 Tell me 5 surprising and useful facts I have never heard before", 0),
-            ("🎯 Suggest new hobbies and skills I can learn at home", 0),
-            ("🚀 Explain how artificial intelligence works in simple terms", 0),
-            ("💻 Suggest 3 cool Python project ideas for beginners", 0),
             ("⚽ Share 5 legendary moments in football history", 0),
             ("🖼️ Create an image of a tropical beach with crystal water at sunrise", 1),
-            ("🌌 Create an image of a futuristic cyberpunk city at night with neon lights", 1),
-            ("🤖 Create an image of a cute friendly robot playing football in a stadium", 1),
-            ("📄 Create a PDF study guide on the solar system and its planets", 2),
-            ("📄 Create a PDF beginner's roadmap to learning Python programming", 2),
             ("📄 Create a PDF report about renewable energy and the future of Earth", 2)
         ]
     },
@@ -128,65 +113,13 @@ BASE_LANG_DATA = {
         "suggestions": [
             ("🌴 اكتب قائمة بأجمل الأماكن السياحية التي تستحق الزيارة في العالم", 0),
             ("💡 أخبرني بـ 5 حقائق علمية مدهشة ومفيدة لم أسمع بها من قبل", 0),
-            ("🎯 اقترح عليّ هوايات ومهارات جديدة يمكنني تعلمها في المنزل", 0),
             ("⚽ اذكر لي 5 لحظات أسطورية لا تُنسى في تاريخ كرة القدم", 0),
             ("🖼️ أنشئ صورة لشاطئ استوائي بمياه صافية وقت شروق الشمس", 1),
-            ("🤖 أنشئ صورة لروبوت لطيف يلعب كرة القدم في ملعب حديث", 1),
-            ("🌌 أنشئ صورة لمدينة مستقبلية ليلاً بأضواء النيون الساطعة", 1),
-            ("📄 أنشئ ملف PDF يشرح المجموعة الشمسية وكواكبها بأسلوب مبسط", 2),
-            ("📄 أنشئ ملف PDF عن خارطة طريق لتعلم البرمجة بلغة بايثون للمبتدئين", 2)
-        ]
-    },
-    "Français": {
-        "new_chat": "🖋️ Nouvelle discussion",
-        "mode_label": "Mode",
-        "modes": ["Discussion", "Créer une image", "Créer un PDF"],
-        "recent": "Récent",
-        "settings": "⚙️ Paramètres",
-        "theme": "Thème",
-        "lang_label": "Langue (115+)",
-        "clear": "🗑️ Effacer l'historique",
-        "live_btn": "🎙️ Direct",
-        "live_info": "🎙️ **Mode Aziko Live actif :** Écrivez ci-dessous pour des réponses rapides et concises !",
-        "placeholder": "Demandez à Aziko AI...",
-        "greetings": [
-            ("Salut ! C'est parti", "Posez vos questions, créez des images HD ou générez des PDF instantanés."),
-            ("Bonjour ! Prêt à créer ?", "Discutez, concevez des images IA ou créez des documents PDF."),
-            ("Bienvenue sur Aziko AI !", "Votre assistant intelligent pour discuter, créer des images et des PDF.")
-        ],
-        "suggestions": [
-            ("🌴 Créer une liste des plus beaux endroits à visiter dans le monde", 0),
-            ("💡 Donne-moi 5 faits surprenants et utiles que je ne connais pas", 0),
-            ("🖼️ Créer une image d'une plage tropicale au lever du soleil", 1),
-            ("📄 Créer un guide PDF sur le système solaire et ses planètes", 2)
-        ]
-    },
-    "Español": {
-        "new_chat": "🖋️ Nuevo chat",
-        "mode_label": "Modo",
-        "modes": ["Chat", "Crear imagen", "Crear PDF"],
-        "recent": "Reciente",
-        "settings": "⚙️ Configuración",
-        "theme": "Tema",
-        "lang_label": "Idioma (115+)",
-        "clear": "🗑️ Borrar historial",
-        "live_btn": "🎙️ En vivo",
-        "live_info": "🎙️ **Modo Aziko Live activo:** ¡Escribe abajo para respuestas rápidas y concisas!",
-        "placeholder": "Pregunta a Aziko AI...",
-        "greetings": [
-            ("¡Hola! Empecemos", "Pregunta lo que quieras, crea imágenes HD o genera PDFs al instante."),
-            ("¡Bienvenido a Aziko AI!", "Tu asistente inteligente para chatear, crear arte y documentos PDF.")
-        ],
-        "suggestions": [
-            ("🌴 Crea una lista de lugares increíbles para visitar", 0),
-            ("💡 Dime 5 datos sorprendentes y útiles que nunca haya escuchado", 0),
-            ("🖼️ Crea una imagen de una playa tropical al amanecer", 1),
-            ("📄 Crea una guía en PDF sobre el sistema solar y sus planetas", 2)
+            ("📄 أنشئ ملف PDF يشرح المجموعة الشمسية وكواكبها بأسلوب مبسط", 2)
         ]
     }
 }
 
-# 4. Session State Initialization
 if "chats" not in st.session_state:
     st.session_state.chats = {}
 if "current_chat_id" not in st.session_state:
@@ -203,6 +136,8 @@ if "live_mode" not in st.session_state:
     st.session_state.live_mode = False
 if "buddy_mode" not in st.session_state:
     st.session_state.buddy_mode = True
+if "live_card" not in st.session_state:
+    st.session_state.live_card = ""
 if "greeting_idx" not in st.session_state:
     st.session_state.greeting_idx = random.randint(0, 100)
 if "sug_seed" not in st.session_state:
@@ -210,7 +145,6 @@ if "sug_seed" not in st.session_state:
 if "custom_lang_cache" not in st.session_state:
     st.session_state.custom_lang_cache = {}
 
-# Shared background state for reminders (persists across reruns in same process)
 @st.cache_resource
 def get_reminder_store():
     return {
@@ -253,12 +187,10 @@ def ensure_reminder_thread():
     with reminder_store["lock"]:
         if not reminder_store["started"]:
             reminder_store["started"] = True
-            t = threading.Thread(target=_reminder_worker, daemon=True)
-            t.start()
+            threading.Thread(target=_reminder_worker, daemon=True).start()
 
 ensure_reminder_thread()
 
-# 5. Safe Secret Retrieval & Resilient Gemini Call
 def get_secret(key_name):
     val = os.environ.get(key_name)
     if val:
@@ -277,7 +209,7 @@ client = genai.Client(api_key=GEMINI_KEY) if GEMINI_KEY else None
 def call_gemini_resilient(prompt_contents):
     last_err = None
     for model_name in GEMINI_MODELS:
-        for attempt in range(2):
+        for _ in range(2):
             try:
                 return client.models.generate_content(
                     model=model_name,
@@ -292,9 +224,6 @@ def call_gemini_resilient(prompt_contents):
                 break
     raise last_err
 
-# ---------------------------------------------------------
-# Live Data Helpers (Prayer Times, Weather, USD/EGP) with Cache
-# ---------------------------------------------------------
 @st.cache_data(ttl=3600)
 def fetch_prayer_times(city="Fakous", country="Egypt"):
     url = "https://api.aladhan.com/v1/timingsByCity"
@@ -332,7 +261,24 @@ def fetch_usd_egp():
         return float(rate), "open.er-api.com"
     raise ValueError("USD/EGP rate unavailable")
 
-# Cloud detection + safe app launcher + web shortcuts
+def format_prayer_card(t: dict) -> str:
+    return (
+        "**مواقيت الصلاة (فاقوس)**\n"
+        f"الفجر: {t['Fajr']} | الظهر: {t['Dhuhr']}\n"
+        f"العصر: {t['Asr']} | المغرب: {t['Maghrib']}\n"
+        f"العشاء: {t['Isha']}"
+    )
+
+def format_weather_card(w: dict) -> str:
+    return (
+        "**الطقس (فاقوس)**\n"
+        f"الحرارة: **{w['temp_c']}°C**\n"
+        f"الرياح: **{w['wind_kmh']} كم/س**"
+    )
+
+def format_usd_card(rate: float, src: str) -> str:
+    return f"**سعر الدولار**\n**{rate:.2f} ج.م** ({src})"
+
 def is_cloud_environment() -> bool:
     return bool(
         os.environ.get("STREAMLIT_SHARING_MODE")
@@ -400,26 +346,20 @@ def handle_buddy_commands(prompt_text: str):
 
     if any(k in lower for k in ["مواقيت الصلاة", "الصلاة", "prayer times", "الأذان"]):
         try:
-            t = fetch_prayer_times()
-            return (
-                "مواقيت الصلاة في **فاقوس**:\n"
-                f"- الفجر: {t['Fajr']}\n- الظهر: {t['Dhuhr']}\n- العصر: {t['Asr']}\n"
-                f"- المغرب: {t['Maghrib']}\n- العشاء: {t['Isha']}"
-            )
+            return format_prayer_card(fetch_prayer_times())
         except Exception as e:
             return f"ماعرفتش أجيب مواقيت الصلاة دلوقتي: {e}"
 
     if any(k in lower for k in ["الطقس", "الجو", "weather"]):
         try:
-            w = fetch_weather()
-            return f"الجو في **فاقوس** دلوقتي حوالي **{w['temp_c']}°C** وسرعة الرياح **{w['wind_kmh']} كم/س**."
+            return format_weather_card(fetch_weather())
         except Exception as e:
             return f"ماعرفتش أجيب الطقس دلوقتي: {e}"
 
     if any(k in lower for k in ["الدولار", "سعر الدولار", "usd", "exchange rate"]):
         try:
             rate, src = fetch_usd_egp()
-            return f"سعر الدولار مقابل الجنيه دلوقتي حوالي **{rate:.2f} ج.م** (مصدر: {src})."
+            return format_usd_card(rate, src)
         except Exception as e:
             return f"ماعرفتش أجيب سعر الدولار دلوقتي: {e}"
 
@@ -437,7 +377,6 @@ def handle_buddy_commands(prompt_text: str):
 
     return None
 
-# Dynamic UI Translator for any of the 115+ Languages
 def get_ui_pack(target_lang):
     if target_lang in BASE_LANG_DATA:
         return BASE_LANG_DATA[target_lang]
@@ -495,8 +434,8 @@ def get_ui_pack(target_lang):
             "suggestions": [
                 (data.get("s1", eng["suggestions"][0][0]), 0),
                 (data.get("s2", eng["suggestions"][1][0]), 0),
-                (data.get("s3", eng["suggestions"][6][0]), 1),
-                (data.get("s4", eng["suggestions"][9][0]), 2),
+                (data.get("s3", eng["suggestions"][3][0]), 1),
+                (data.get("s4", eng["suggestions"][4][0]), 2),
             ]
         }
         st.session_state.custom_lang_cache[target_lang] = pack
@@ -508,7 +447,6 @@ ui = get_ui_pack(st.session_state.lang)
 current_chat = st.session_state.chats[st.session_state.current_chat_id]
 messages = current_chat["messages"]
 
-# Drain any triggered reminders into current chat
 with reminder_store["lock"]:
     while reminder_store["triggered_queue"]:
         trig = reminder_store["triggered_queue"].pop(0)
@@ -518,7 +456,6 @@ with reminder_store["lock"]:
             "content": f"⏰ **رنّة ميعاد ({trig['time']}):** بذكّرك باللي قلته: **{trig['text']}**"
         })
 
-# 6. Custom CSS
 is_dark = st.session_state.theme == "Dark"
 bg_color = "#0E1117" if is_dark else "#FFFFFF"
 sidebar_bg = "#161B22" if is_dark else "#F8FAFC"
@@ -618,9 +555,6 @@ st.markdown(f"""
 </style>
 """, unsafe_allow_html=True)
 
-# ---------------------------------------------------------
-# 7. Sidebar Layout
-# ---------------------------------------------------------
 with st.sidebar:
     if st.button(ui["new_chat"], use_container_width=True):
         new_id = str(uuid.uuid4())
@@ -654,22 +588,25 @@ with st.sidebar:
 
     with st.expander("📡 لحظي (صلاة / طقس / دولار)"):
         col1, col2, col3 = st.columns(3)
-        if col1.button("🕌 الصلاة"):
+        if col1.button("🕌 الصلاة", use_container_width=True):
             try:
-                st.write(fetch_prayer_times())
+                st.session_state.live_card = format_prayer_card(fetch_prayer_times())
             except Exception as e:
-                st.error(str(e))
-        if col2.button("🌤️ الطقس"):
+                st.session_state.live_card = f"⚠️ تعذر جلب المواقيت: {e}"
+        if col2.button("🌤️ الطقس", use_container_width=True):
             try:
-                st.write(fetch_weather())
+                st.session_state.live_card = format_weather_card(fetch_weather())
             except Exception as e:
-                st.error(str(e))
-        if col3.button("💵 الدولار"):
+                st.session_state.live_card = f"⚠️ تعذر جلب الطقس: {e}"
+        if col3.button("💵 الدولار", use_container_width=True):
             try:
                 rate, src = fetch_usd_egp()
-                st.write(f"{rate:.2f} EGP ({src})")
+                st.session_state.live_card = format_usd_card(rate, src)
             except Exception as e:
-                st.error(str(e))
+                st.session_state.live_card = f"⚠️ تعذر جلب السعر: {e}"
+
+        if st.session_state.live_card:
+            st.info(st.session_state.live_card)
 
     with st.expander("🚀 فتح تطبيق"):
         if is_cloud_environment():
@@ -715,9 +652,6 @@ with st.sidebar:
             st.session_state.sug_seed = random.randint(1, 10000)
             st.rerun()
 
-# ---------------------------------------------------------
-# 8. Top Header Row
-# ---------------------------------------------------------
 st.markdown('<div class="aziko-header"><div class="top-brand">🤖 Aziko AI</div></div>', unsafe_allow_html=True)
 if st.button(ui["live_btn"], key="live_toggle_btn"):
     st.session_state.live_mode = not st.session_state.live_mode
@@ -727,9 +661,6 @@ st.markdown("<hr style='margin-top:0.5rem; margin-bottom:1rem; opacity:0.15;'>",
 if st.session_state.live_mode:
     st.info(ui["live_info"])
 
-# ---------------------------------------------------------
-# Helper 1: Multi-Endpoint Image Generation + "Aziko AI" Watermark
-# ---------------------------------------------------------
 def generate_aziko_image(prompt_text):
     raw_clean = prompt_text.strip(" '\"\n\r")
     eng_prompt = raw_clean
@@ -801,9 +732,6 @@ def generate_aziko_image(prompt_text):
     final_img.save(buf, format="PNG")
     return buf.getvalue()
 
-# ---------------------------------------------------------
-# Helper 2: Instant PDF Document Generator
-# ---------------------------------------------------------
 def create_aziko_pdf(topic_prompt):
     sys_prompt = (
         f"Write a well-structured, informative document about the user's request. "
@@ -861,9 +789,6 @@ def create_aziko_pdf(topic_prompt):
 
     return bytes(pdf.output()), content_text
 
-# ---------------------------------------------------------
-# Helper 3: Unified Prompt Execution
-# ---------------------------------------------------------
 def process_user_prompt(prompt_text, override_mode_idx=None):
     active_mode = override_mode_idx if override_mode_idx is not None else selected_mode_idx
 
@@ -922,9 +847,6 @@ def process_user_prompt(prompt_text, override_mode_idx=None):
         except Exception as e:
             messages.append({"role": "assistant", "type": "text", "content": f"Error: {e}"})
 
-# ---------------------------------------------------------
-# 9. Main View
-# ---------------------------------------------------------
 if len(messages) == 0:
     greetings_list = ui["greetings"]
     hero_title, hero_sub = greetings_list[st.session_state.greeting_idx % len(greetings_list)]
